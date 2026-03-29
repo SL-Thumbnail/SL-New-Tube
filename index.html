@@ -1,0 +1,1678 @@
+const ComponentFunction = function() {
+  // @section:imports @depends:[]
+  const React = require('react');
+  const { useState, useEffect, useContext, useMemo, useCallback } = React;
+  const { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Modal, Alert, Platform, StatusBar, Switch, ActivityIndicator, KeyboardAvoidingView, FlatList, Image, Dimensions } = require('react-native');
+  const { MaterialIcons } = require('@expo/vector-icons');
+  const { createBottomTabNavigator } = require('@react-navigation/bottom-tabs');
+  const { useSafeAreaInsets } = require('react-native-safe-area-context');
+  const { useQuery, useMutation } = require('platform-hooks');
+  const { useCamera } = require('platform-hooks');
+  const { useShare } = require('platform-hooks');
+  // @end:imports
+
+  // @section:theme @depends:[]
+  var TAB_MENU_HEIGHT = Platform.OS === 'web' ? 56 : 49;
+  var SCROLL_EXTRA_PADDING = 16;
+  var WEB_TAB_MENU_PADDING = 90;
+  var FAB_SPACING = 16;
+
+  const storageStrategy = 'all-local';
+  const primaryColor = '#FF0000';
+  const accentColor = '#FF4444';
+  const backgroundColor = '#FFFFFF';
+  const cardColor = '#F8F9FA';
+  const textPrimary = '#212529';
+  const textSecondary = '#6C757D';
+  const designStyle = 'modern';
+  // @end:theme
+
+  // @section:navigation-setup @depends:[]
+  const Tab = createBottomTabNavigator();
+  // @end:navigation-setup
+
+  // @section:ThemeContext @depends:[theme]
+  const ThemeContext = React.createContext();
+  const ThemeProvider = function(props) {
+    const darkModeState = useState(false);
+    const darkMode = darkModeState[0];
+    const setDarkMode = darkModeState[1];
+    
+    const lightTheme = useMemo(function() {
+      return {
+        colors: {
+          primary: primaryColor,
+          accent: accentColor,
+          background: backgroundColor,
+          card: cardColor,
+          textPrimary: textPrimary,
+          textSecondary: textSecondary,
+          border: '#E5E7EB',
+          success: '#10B981',
+          error: '#EF4444',
+          warning: '#F59E0B'
+        }
+      };
+    }, []);
+    
+    const darkTheme = useMemo(function() {
+      return {
+        colors: {
+          primary: primaryColor,
+          accent: accentColor,
+          background: '#1F2937',
+          card: '#374151',
+          textPrimary: '#F9FAFB',
+          textSecondary: '#D1D5DB',
+          border: '#4B5563',
+          success: '#10B981',
+          error: '#EF4444',
+          warning: '#F59E0B'
+        }
+      };
+    }, []);
+    
+    const theme = darkMode ? darkTheme : lightTheme;
+    const toggleDarkMode = useCallback(function() {
+      setDarkMode(function(prev) { return !prev; });
+    }, []);
+    
+    const value = useMemo(function() {
+      return { theme: theme, darkMode: darkMode, toggleDarkMode: toggleDarkMode, designStyle: designStyle };
+    }, [theme, darkMode, toggleDarkMode]);
+    
+    return React.createElement(ThemeContext.Provider, { value: value }, props.children);
+  };
+  
+  const useTheme = function() { return useContext(ThemeContext); };
+  // @end:ThemeContext
+
+  // @section:HomeScreen-state @depends:[ThemeContext]
+  const useHomeScreenState = function() {
+    const themeContext = useTheme();
+    const theme = themeContext.theme;
+    const { data: videos, loading: videosLoading, refetch: refetchVideos } = useQuery('videos', { status: 'approved' }, { column: 'created_at', ascending: false });
+    const { data: channels, loading: channelsLoading } = useQuery('channels');
+    
+    return { 
+      theme: theme, 
+      videos: videos || [], 
+      channels: channels || [], 
+      loading: videosLoading || channelsLoading,
+      refetchVideos: refetchVideos 
+    };
+  };
+  // @end:HomeScreen-state
+
+  // @section:HomeScreen-VideoCard @depends:[styles]
+  var renderVideoCard = function(video, channel, theme, onVideoPress) {
+    if (!channel) return null;
+    
+    return React.createElement(TouchableOpacity, {
+      key: video.id,
+      style: [styles.videoCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }],
+      onPress: function() { onVideoPress(video); },
+      componentId: 'video-card-' + video.id
+    },
+      React.createElement(Image, {
+        source: { uri: video.thumbnail_url || 'IMAGE:video-thumbnail-preview' },
+        style: styles.videoThumbnail,
+        resizeMode: 'cover',
+        componentId: 'video-thumbnail-' + video.id
+      }),
+      React.createElement(View, { style: styles.videoInfo },
+        React.createElement(View, { style: styles.channelAvatar },
+          React.createElement(Image, {
+            source: { uri: channel.profile_picture || 'IMAGE:user-avatar-profile' },
+            style: styles.avatarImage,
+            resizeMode: 'cover',
+            componentId: 'channel-avatar-' + channel.id
+          })
+        ),
+        React.createElement(View, { style: styles.videoDetails },
+          React.createElement(Text, { 
+            style: [styles.videoTitle, { color: theme.colors.textPrimary }],
+            numberOfLines: 2,
+            componentId: 'video-title-' + video.id
+          }, video.title),
+          React.createElement(Text, { 
+            style: [styles.videoMeta, { color: theme.colors.textSecondary }],
+            componentId: 'video-meta-' + video.id
+          }, channel.name + ' • ' + video.view_count + ' views • ' + formatTimeAgo(video.created_at))
+        ),
+        React.createElement(TouchableOpacity, {
+          style: styles.videoMenuButton,
+          componentId: 'video-menu-' + video.id
+        },
+          React.createElement(MaterialIcons, { name: 'more-vert', size: 20, color: theme.colors.textSecondary })
+        )
+      )
+    );
+  };
+  
+  var formatTimeAgo = function(dateString) {
+    const now = new Date();
+    const past = new Date(dateString);
+    const diffInHours = Math.floor((now - past) / (1000 * 60 * 60));
+    
+    if (diffInHours < 1) return 'Just now';
+    if (diffInHours < 24) return diffInHours + ' hours ago';
+    
+    const diffInDays = Math.floor(diffInHours / 24);
+    if (diffInDays < 7) return diffInDays + ' days ago';
+    
+    const diffInWeeks = Math.floor(diffInDays / 7);
+    return diffInWeeks + ' weeks ago';
+  };
+  // @end:HomeScreen-VideoCard
+
+  // @section:HomeScreen @depends:[HomeScreen-state,HomeScreen-VideoCard,styles]
+  const HomeScreen = function() {
+    const state = useHomeScreenState();
+    const insets = useSafeAreaInsets();
+    const scrollBottomPadding = Platform.OS === 'web' ? WEB_TAB_MENU_PADDING : (TAB_MENU_HEIGHT + insets.bottom + SCROLL_EXTRA_PADDING);
+    const scrollTopPadding = insets.top;
+
+    const handleVideoPress = useCallback(function(video) {
+      // Navigate to video player screen
+      Alert.alert('Video Player', 'Playing: ' + video.title);
+    }, []);
+
+    if (state.loading) {
+      return React.createElement(View, { 
+        style: [styles.centerContainer, { backgroundColor: state.theme.colors.background }] 
+      },
+        React.createElement(ActivityIndicator, { 
+          size: 'large', 
+          color: state.theme.colors.primary,
+          style: { flex: 1 },
+          componentId: 'loading'
+        })
+      );
+    }
+
+    return React.createElement(View, { 
+      style: [styles.container, { backgroundColor: state.theme.colors.background }], 
+      componentId: 'home-screen' 
+    },
+      React.createElement(View, { 
+        style: [styles.header, { backgroundColor: state.theme.colors.card, paddingTop: scrollTopPadding }] 
+      },
+        React.createElement(Text, { 
+          style: [styles.appLogo, { color: state.theme.colors.primary }],
+          componentId: 'app-logo' 
+        }, 'SL Tube'),
+        React.createElement(View, { style: styles.headerActions },
+          React.createElement(TouchableOpacity, {
+            style: styles.headerButton,
+            componentId: 'header-search'
+          },
+            React.createElement(MaterialIcons, { name: 'search', size: 24, color: state.theme.colors.textPrimary })
+          ),
+          React.createElement(TouchableOpacity, {
+            style: styles.headerButton,
+            componentId: 'header-notifications'
+          },
+            React.createElement(MaterialIcons, { name: 'notifications', size: 24, color: state.theme.colors.textPrimary })
+          )
+        )
+      ),
+      React.createElement(FlatList, {
+        data: state.videos,
+        renderItem: function(item) {
+          const video = item.item;
+          const channel = state.channels.find(function(c) { return c.id === video.channel_id; });
+          return renderVideoCard(video, channel, state.theme, handleVideoPress);
+        },
+        keyExtractor: function(item) { return item.id; },
+        contentContainerStyle: { paddingBottom: scrollBottomPadding },
+        showsVerticalScrollIndicator: false,
+        componentId: 'home-videos-list'
+      })
+    );
+  };
+  // @end:HomeScreen
+
+  // @section:ShortsScreen-state @depends:[ThemeContext]
+  const useShortsScreenState = function() {
+    const themeContext = useTheme();
+    const theme = themeContext.theme;
+    const { data: videos, loading, refetch } = useQuery('videos', { type: 'short', status: 'approved' }, { column: 'created_at', ascending: false });
+    const { data: channels } = useQuery('channels');
+    const currentIndexState = useState(0);
+    const currentIndex = currentIndexState[0];
+    const setCurrentIndex = currentIndexState[1];
+    
+    return { 
+      theme: theme, 
+      videos: videos || [], 
+      channels: channels || [], 
+      loading: loading,
+      currentIndex: currentIndex,
+      setCurrentIndex: setCurrentIndex,
+      refetch: refetch 
+    };
+  };
+  // @end:ShortsScreen-state
+
+  // @section:ShortsScreen-VideoPlayer @depends:[styles]
+  var renderShortVideoPlayer = function(video, channel, theme, isActive) {
+    if (!channel) return null;
+
+    return React.createElement(View, { 
+      style: styles.shortVideoContainer,
+      componentId: 'short-video-' + video.id 
+    },
+      React.createElement(Image, {
+        source: { uri: video.video_url || 'IMAGE:vertical-video-frame' },
+        style: styles.shortVideoBackground,
+        resizeMode: 'cover',
+        componentId: 'short-video-bg-' + video.id
+      }),
+      React.createElement(View, { style: styles.shortVideoOverlay },
+        React.createElement(View, { style: styles.shortVideoActions },
+          React.createElement(TouchableOpacity, {
+            style: [styles.shortActionButton, { backgroundColor: 'rgba(0,0,0,0.6)' }],
+            componentId: 'short-like-' + video.id
+          },
+            React.createElement(MaterialIcons, { name: 'favorite-border', size: 28, color: '#FFFFFF' }),
+            React.createElement(Text, { style: styles.shortActionText }, String(video.like_count || 0))
+          ),
+          React.createElement(TouchableOpacity, {
+            style: [styles.shortActionButton, { backgroundColor: 'rgba(0,0,0,0.6)' }],
+            componentId: 'short-comment-' + video.id
+          },
+            React.createElement(MaterialIcons, { name: 'comment', size: 28, color: '#FFFFFF' }),
+            React.createElement(Text, { style: styles.shortActionText }, String(video.comment_count || 0))
+          ),
+          React.createElement(TouchableOpacity, {
+            style: [styles.shortActionButton, { backgroundColor: 'rgba(0,0,0,0.6)' }],
+            componentId: 'short-share-' + video.id
+          },
+            React.createElement(MaterialIcons, { name: 'share', size: 28, color: '#FFFFFF' })
+          )
+        ),
+        React.createElement(View, { style: styles.shortVideoInfo },
+          React.createElement(Text, { 
+            style: [styles.shortVideoTitle, { color: '#FFFFFF' }],
+            numberOfLines: 2,
+            componentId: 'short-title-' + video.id
+          }, video.title),
+          React.createElement(View, { style: styles.shortChannelInfo },
+            React.createElement(Image, {
+              source: { uri: channel.profile_picture || 'IMAGE:user-avatar-profile' },
+              style: styles.shortChannelAvatar,
+              resizeMode: 'cover',
+              componentId: 'short-channel-avatar-' + channel.id
+            }),
+            React.createElement(Text, { 
+              style: [styles.shortChannelName, { color: '#FFFFFF' }],
+              componentId: 'short-channel-name-' + channel.id
+            }, channel.name),
+            React.createElement(TouchableOpacity, {
+              style: [styles.subscribeButton, { backgroundColor: theme.colors.primary }],
+              componentId: 'short-subscribe-' + channel.id
+            },
+              React.createElement(Text, { style: styles.subscribeButtonText }, 'Subscribe')
+            )
+          )
+        )
+      )
+    );
+  };
+  // @end:ShortsScreen-VideoPlayer
+
+  // @section:ShortsScreen @depends:[ShortsScreen-state,ShortsScreen-VideoPlayer,styles]
+  const ShortsScreen = function() {
+    const state = useShortsScreenState();
+    const insets = useSafeAreaInsets();
+    const screenHeight = Dimensions.get('window').height;
+
+    const onViewableItemsChanged = useCallback(function(info) {
+      if (info.viewableItems.length > 0) {
+        state.setCurrentIndex(info.viewableItems[0].index || 0);
+      }
+    }, [state.setCurrentIndex]);
+
+    const viewabilityConfig = useMemo(function() {
+      return { itemVisiblePercentThreshold: 80 };
+    }, []);
+
+    if (state.loading) {
+      return React.createElement(View, { 
+        style: [styles.centerContainer, { backgroundColor: '#000000' }] 
+      },
+        React.createElement(ActivityIndicator, { 
+          size: 'large', 
+          color: state.theme.colors.primary,
+          style: { flex: 1 },
+          componentId: 'shorts-loading'
+        })
+      );
+    }
+
+    return React.createElement(View, { 
+      style: [styles.shortsContainer, { backgroundColor: '#000000' }], 
+      componentId: 'shorts-screen' 
+    },
+      React.createElement(FlatList, {
+        data: state.videos,
+        renderItem: function(item) {
+          const video = item.item;
+          const channel = state.channels.find(function(c) { return c.id === video.channel_id; });
+          const isActive = item.index === state.currentIndex;
+          return renderShortVideoPlayer(video, channel, state.theme, isActive);
+        },
+        keyExtractor: function(item) { return item.id; },
+        pagingEnabled: true,
+        showsVerticalScrollIndicator: false,
+        snapToAlignment: 'start',
+        decelerationRate: 'fast',
+        snapToInterval: screenHeight - TAB_MENU_HEIGHT - insets.bottom,
+        onViewableItemsChanged: onViewableItemsChanged,
+        viewabilityConfig: viewabilityConfig,
+        getItemLayout: function(data, index) {
+          return { length: screenHeight - TAB_MENU_HEIGHT - insets.bottom, offset: (screenHeight - TAB_MENU_HEIGHT - insets.bottom) * index, index: index };
+        },
+        componentId: 'shorts-list'
+      })
+    );
+  };
+  // @end:ShortsScreen
+
+  // @section:UploadScreen-state @depends:[ThemeContext]
+  const useUploadScreenState = function() {
+    const themeContext = useTheme();
+    const theme = themeContext.theme;
+    const { takePhoto, pickImage } = useCamera();
+    const { mutate: insertVideo } = useMutation('videos', 'insert');
+    const { data: currentUser } = useQuery('users', { id: 'current-user-id' });
+    const { data: userChannel } = useQuery('channels', { user_id: 'current-user-id' });
+    
+    const titleState = useState('');
+    const title = titleState[0];
+    const setTitle = titleState[1];
+    
+    const descriptionState = useState('');
+    const description = descriptionState[0];
+    const setDescription = descriptionState[1];
+    
+    const hashtagsState = useState('');
+    const hashtags = hashtagsState[0];
+    const setHashtags = hashtagsState[1];
+    
+    const videoTypeState = useState('long');
+    const videoType = videoTypeState[0];
+    const setVideoType = videoTypeState[1];
+    
+    const videoUriState = useState(null);
+    const videoUri = videoUriState[0];
+    const setVideoUri = videoUriState[1];
+    
+    const thumbnailUriState = useState(null);
+    const thumbnailUri = thumbnailUriState[0];
+    const setThumbnailUri = thumbnailUriState[1];
+    
+    const uploadingState = useState(false);
+    const uploading = uploadingState[0];
+    const setUploading = uploadingState[1];
+
+    return {
+      theme: theme,
+      takePhoto: takePhoto,
+      pickImage: pickImage,
+      insertVideo: insertVideo,
+      currentUser: currentUser,
+      userChannel: userChannel,
+      title: title,
+      setTitle: setTitle,
+      description: description,
+      setDescription: setDescription,
+      hashtags: hashtags,
+      setHashtags: setHashtags,
+      videoType: videoType,
+      setVideoType: setVideoType,
+      videoUri: videoUri,
+      setVideoUri: setVideoUri,
+      thumbnailUri: thumbnailUri,
+      setThumbnailUri: setThumbnailUri,
+      uploading: uploading,
+      setUploading: setUploading
+    };
+  };
+  // @end:UploadScreen-state
+
+  // @section:UploadScreen-handlers @depends:[UploadScreen-state]
+  var uploadScreenHandlers = {
+    recordVideo: function(state) {
+      state.takePhoto({ mediaTypes: 'video', quality: 0.8 }).then(function(result) {
+        if (!result.cancelled && result.uri) {
+          state.setVideoUri(result.uri);
+        }
+      }).catch(function(error) {
+        Platform.OS === 'web' ? window.alert('Camera error: ' + error.message) : Alert.alert('Camera Error', error.message);
+      });
+    },
+    
+    pickVideo: function(state) {
+      state.pickImage({ mediaTypes: 'video', allowsEditing: true }).then(function(result) {
+        if (!result.cancelled && result.uri) {
+          state.setVideoUri(result.uri);
+        }
+      }).catch(function(error) {
+        Platform.OS === 'web' ? window.alert('Gallery error: ' + error.message) : Alert.alert('Gallery Error', error.message);
+      });
+    },
+    
+    pickThumbnail: function(state) {
+      state.pickImage({ allowsEditing: true }).then(function(result) {
+        if (!result.cancelled && result.uri) {
+          state.setThumbnailUri(result.uri);
+        }
+      }).catch(function(error) {
+        Platform.OS === 'web' ? window.alert('Thumbnail error: ' + error.message) : Alert.alert('Thumbnail Error', error.message);
+      });
+    },
+    
+    uploadVideo: function(state) {
+      if (!state.title.trim()) {
+        Platform.OS === 'web' ? window.alert('Please enter a video title') : Alert.alert('Error', 'Please enter a video title');
+        return;
+      }
+      
+      if (!state.videoUri) {
+        Platform.OS === 'web' ? window.alert('Please select a video') : Alert.alert('Error', 'Please select a video');
+        return;
+      }
+      
+      if (!state.userChannel) {
+        Platform.OS === 'web' ? window.alert('Please create a channel first') : Alert.alert('Error', 'Please create a channel first');
+        return;
+      }
+      
+      state.setUploading(true);
+      
+      const videoData = {
+        title: state.title,
+        description: state.description,
+        hashtags: state.hashtags,
+        type: state.videoType,
+        video_url: state.videoUri,
+        thumbnail_url: state.thumbnailUri,
+        channel_id: state.userChannel.id,
+        status: 'pending',
+        view_count: 0,
+        like_count: 0,
+        comment_count: 0,
+        created_at: new Date().toISOString()
+      };
+      
+      state.insertVideo(videoData).then(function() {
+        state.setUploading(false);
+        Platform.OS === 'web' ? window.alert('Video uploaded successfully! Waiting for admin approval.') : Alert.alert('Success', 'Video uploaded successfully! Waiting for admin approval.');
+        state.setTitle('');
+        state.setDescription('');
+        state.setHashtags('');
+        state.setVideoUri(null);
+        state.setThumbnailUri(null);
+      }).catch(function(error) {
+        state.setUploading(false);
+        Platform.OS === 'web' ? window.alert('Upload error: ' + error.message) : Alert.alert('Upload Error', error.message);
+      });
+    }
+  };
+  // @end:UploadScreen-handlers
+
+  // @section:UploadScreen @depends:[UploadScreen-state,UploadScreen-handlers,styles]
+  const UploadScreen = function() {
+    const state = useUploadScreenState();
+    const handlers = uploadScreenHandlers;
+    const insets = useSafeAreaInsets();
+    const scrollBottomPadding = Platform.OS === 'web' ? WEB_TAB_MENU_PADDING : (TAB_MENU_HEIGHT + insets.bottom + SCROLL_EXTRA_PADDING);
+    const scrollTopPadding = insets.top;
+
+    return React.createElement(KeyboardAvoidingView, {
+      style: [styles.container, { backgroundColor: state.theme.colors.background }],
+      behavior: Platform.OS === 'ios' ? 'padding' : (Platform.OS === 'web' ? undefined : 'height'),
+      componentId: 'upload-screen'
+    },
+      React.createElement(ScrollView, {
+        style: { flex: 1 },
+        contentContainerStyle: { paddingTop: scrollTopPadding, paddingBottom: scrollBottomPadding, padding: 16 },
+        keyboardShouldPersistTaps: 'handled',
+        componentId: 'upload-scroll'
+      },
+        React.createElement(Text, {
+          style: [styles.screenTitle, { color: state.theme.colors.textPrimary }],
+          componentId: 'upload-title'
+        }, 'Upload Video'),
+        
+        React.createElement(View, { style: styles.videoTypeSelector },
+          React.createElement(Text, {
+            style: [styles.sectionLabel, { color: state.theme.colors.textPrimary }],
+            componentId: 'video-type-label'
+          }, 'Video Type'),
+          React.createElement(View, { style: styles.typeButtons },
+            React.createElement(TouchableOpacity, {
+              style: [
+                styles.typeButton, 
+                { 
+                  backgroundColor: state.videoType === 'short' ? state.theme.colors.primary : state.theme.colors.card,
+                  borderColor: state.theme.colors.border
+                }
+              ],
+              onPress: function() { state.setVideoType('short'); },
+              componentId: 'type-short-button'
+            },
+              React.createElement(Text, {
+                style: [
+                  styles.typeButtonText, 
+                  { color: state.videoType === 'short' ? '#FFFFFF' : state.theme.colors.textPrimary }
+                ]
+              }, 'Short (< 60s)')
+            ),
+            React.createElement(TouchableOpacity, {
+              style: [
+                styles.typeButton, 
+                { 
+                  backgroundColor: state.videoType === 'long' ? state.theme.colors.primary : state.theme.colors.card,
+                  borderColor: state.theme.colors.border
+                }
+              ],
+              onPress: function() { state.setVideoType('long'); },
+              componentId: 'type-long-button'
+            },
+              React.createElement(Text, {
+                style: [
+                  styles.typeButtonText, 
+                  { color: state.videoType === 'long' ? '#FFFFFF' : state.theme.colors.textPrimary }
+                ]
+              }, 'Long Video')
+            )
+          )
+        ),
+        
+        React.createElement(View, { style: styles.videoSelection },
+          React.createElement(Text, {
+            style: [styles.sectionLabel, { color: state.theme.colors.textPrimary }],
+            componentId: 'video-selection-label'
+          }, 'Select Video'),
+          React.createElement(View, { style: styles.selectionButtons },
+            React.createElement(TouchableOpacity, {
+              style: [styles.selectionButton, { backgroundColor: state.theme.colors.primary }],
+              onPress: function() { handlers.recordVideo(state); },
+              componentId: 'record-video-button'
+            },
+              React.createElement(MaterialIcons, { name: 'videocam', size: 24, color: '#FFFFFF' }),
+              React.createElement(Text, { style: styles.selectionButtonText }, 'Record Video')
+            ),
+            React.createElement(TouchableOpacity, {
+              style: [styles.selectionButton, { backgroundColor: state.theme.colors.card, borderColor: state.theme.colors.border }],
+              onPress: function() { handlers.pickVideo(state); },
+              componentId: 'pick-video-button'
+            },
+              React.createElement(MaterialIcons, { name: 'video-library', size: 24, color: state.theme.colors.textPrimary }),
+              React.createElement(Text, { style: [styles.selectionButtonTextSecondary, { color: state.theme.colors.textPrimary }] }, 'Choose from Library')
+            )
+          ),
+          state.videoUri ? React.createElement(Text, {
+            style: [styles.selectedVideoText, { color: state.theme.colors.success }],
+            componentId: 'selected-video-text'
+          }, '✓ Video selected') : null
+        ),
+        
+        React.createElement(View, { style: styles.inputGroup },
+          React.createElement(Text, {
+            style: [styles.inputLabel, { color: state.theme.colors.textPrimary }],
+            componentId: 'title-label'
+          }, 'Title *'),
+          React.createElement(TextInput, {
+            style: [styles.textInput, { backgroundColor: state.theme.colors.card, borderColor: state.theme.colors.border, color: state.theme.colors.textPrimary }],
+            value: state.title,
+            onChangeText: state.setTitle,
+            placeholder: 'Enter video title',
+            placeholderTextColor: state.theme.colors.textSecondary,
+            maxLength: 100,
+            componentId: 'title-input'
+          })
+        ),
+        
+        React.createElement(View, { style: styles.inputGroup },
+          React.createElement(Text, {
+            style: [styles.inputLabel, { color: state.theme.colors.textPrimary }],
+            componentId: 'description-label'
+          }, 'Description'),
+          React.createElement(TextInput, {
+            style: [styles.textAreaInput, { backgroundColor: state.theme.colors.card, borderColor: state.theme.colors.border, color: state.theme.colors.textPrimary }],
+            value: state.description,
+            onChangeText: state.setDescription,
+            placeholder: 'Tell viewers about your video...',
+            placeholderTextColor: state.theme.colors.textSecondary,
+            multiline: true,
+            numberOfLines: 4,
+            textAlignVertical: 'top',
+            maxLength: 500,
+            componentId: 'description-input'
+          })
+        ),
+        
+        React.createElement(View, { style: styles.inputGroup },
+          React.createElement(Text, {
+            style: [styles.inputLabel, { color: state.theme.colors.textPrimary }],
+            componentId: 'hashtags-label'
+          }, 'Hashtags'),
+          React.createElement(TextInput, {
+            style: [styles.textInput, { backgroundColor: state.theme.colors.card, borderColor: state.theme.colors.border, color: state.theme.colors.textPrimary }],
+            value: state.hashtags,
+            onChangeText: state.setHashtags,
+            placeholder: '#hashtag1 #hashtag2',
+            placeholderTextColor: state.theme.colors.textSecondary,
+            autoCapitalize: 'none',
+            componentId: 'hashtags-input'
+          })
+        ),
+        
+        React.createElement(View, { style: styles.inputGroup },
+          React.createElement(Text, {
+            style: [styles.inputLabel, { color: state.theme.colors.textPrimary }],
+            componentId: 'thumbnail-label'
+          }, 'Custom Thumbnail'),
+          React.createElement(TouchableOpacity, {
+            style: [styles.thumbnailButton, { backgroundColor: state.theme.colors.card, borderColor: state.theme.colors.border }],
+            onPress: function() { handlers.pickThumbnail(state); },
+            componentId: 'thumbnail-button'
+          },
+            state.thumbnailUri ? React.createElement(Image, {
+              source: { uri: state.thumbnailUri },
+              style: styles.thumbnailPreview,
+              resizeMode: 'cover',
+              componentId: 'thumbnail-preview'
+            }) : React.createElement(View, { style: styles.thumbnailPlaceholder },
+              React.createElement(MaterialIcons, { name: 'add-photo-alternate', size: 48, color: state.theme.colors.textSecondary }),
+              React.createElement(Text, { style: [styles.thumbnailPlaceholderText, { color: state.theme.colors.textSecondary }] }, 'Add Thumbnail')
+            )
+          )
+        ),
+        
+        React.createElement(TouchableOpacity, {
+          style: [
+            styles.uploadButton, 
+            { 
+              backgroundColor: state.uploading ? state.theme.colors.textSecondary : state.theme.colors.primary,
+              opacity: state.uploading ? 0.6 : 1 
+            }
+          ],
+          onPress: function() { handlers.uploadVideo(state); },
+          disabled: state.uploading,
+          componentId: 'upload-submit-button'
+        },
+          state.uploading ? React.createElement(ActivityIndicator, { 
+            size: 'small', 
+            color: '#FFFFFF',
+            componentId: 'upload-loading'
+          }) : React.createElement(MaterialIcons, { name: 'upload', size: 24, color: '#FFFFFF' }),
+          React.createElement(Text, { 
+            style: styles.uploadButtonText 
+          }, state.uploading ? 'Uploading...' : 'Upload Video')
+        )
+      )
+    );
+  };
+  // @end:UploadScreen
+
+  // @section:SubscriptionsScreen-state @depends:[ThemeContext]
+  const useSubscriptionsScreenState = function() {
+    const themeContext = useTheme();
+    const theme = themeContext.theme;
+    const { data: subscriptions, loading: subsLoading } = useQuery('subscriptions', { user_id: 'current-user-id' });
+    const { data: channels, loading: channelsLoading } = useQuery('channels');
+    const { data: videos, loading: videosLoading } = useQuery('videos', { status: 'approved' }, { column: 'created_at', ascending: false });
+    
+    const subscribedChannelIds = (subscriptions || []).map(function(sub) { return sub.channel_id; });
+    const subscribedChannels = (channels || []).filter(function(channel) { 
+      return subscribedChannelIds.indexOf(channel.id) !== -1; 
+    });
+    const subscribedVideos = (videos || []).filter(function(video) {
+      return subscribedChannelIds.indexOf(video.channel_id) !== -1;
+    });
+    
+    return { 
+      theme: theme, 
+      subscriptions: subscriptions || [],
+      subscribedChannels: subscribedChannels,
+      subscribedVideos: subscribedVideos,
+      loading: subsLoading || channelsLoading || videosLoading
+    };
+  };
+  // @end:SubscriptionsScreen-state
+
+  // @section:SubscriptionsScreen @depends:[SubscriptionsScreen-state,HomeScreen-VideoCard,styles]
+  const SubscriptionsScreen = function() {
+    const state = useSubscriptionsScreenState();
+    const insets = useSafeAreaInsets();
+    const scrollBottomPadding = Platform.OS === 'web' ? WEB_TAB_MENU_PADDING : (TAB_MENU_HEIGHT + insets.bottom + SCROLL_EXTRA_PADDING);
+    const scrollTopPadding = insets.top;
+
+    const handleVideoPress = useCallback(function(video) {
+      Alert.alert('Video Player', 'Playing: ' + video.title);
+    }, []);
+
+    if (state.loading) {
+      return React.createElement(View, { 
+        style: [styles.centerContainer, { backgroundColor: state.theme.colors.background }] 
+      },
+        React.createElement(ActivityIndicator, { 
+          size: 'large', 
+          color: state.theme.colors.primary,
+          style: { flex: 1 },
+          componentId: 'subscriptions-loading'
+        })
+      );
+    }
+
+    if (state.subscribedChannels.length === 0) {
+      return React.createElement(View, { 
+        style: [styles.centerContainer, { backgroundColor: state.theme.colors.background }] 
+      },
+        React.createElement(MaterialIcons, { name: 'subscriptions', size: 64, color: state.theme.colors.textSecondary }),
+        React.createElement(Text, {
+          style: [styles.emptyStateTitle, { color: state.theme.colors.textPrimary }],
+          componentId: 'subscriptions-empty-title'
+        }, 'No subscriptions yet'),
+        React.createElement(Text, {
+          style: [styles.emptyStateDescription, { color: state.theme.colors.textSecondary }],
+          componentId: 'subscriptions-empty-description'
+        }, 'Subscribe to channels to see their latest videos here')
+      );
+    }
+
+    return React.createElement(View, { 
+      style: [styles.container, { backgroundColor: state.theme.colors.background }], 
+      componentId: 'subscriptions-screen' 
+    },
+      React.createElement(View, { 
+        style: [styles.header, { backgroundColor: state.theme.colors.card, paddingTop: scrollTopPadding }] 
+      },
+        React.createElement(Text, { 
+          style: [styles.screenTitle, { color: state.theme.colors.textPrimary }],
+          componentId: 'subscriptions-title' 
+        }, 'Subscriptions'),
+        React.createElement(Text, { 
+          style: [styles.screenSubtitle, { color: state.theme.colors.textSecondary }],
+          componentId: 'subscriptions-subtitle' 
+        }, state.subscribedChannels.length + ' channels')
+      ),
+      React.createElement(FlatList, {
+        data: state.subscribedVideos,
+        renderItem: function(item) {
+          const video = item.item;
+          const channel = state.subscribedChannels.find(function(c) { return c.id === video.channel_id; });
+          return renderVideoCard(video, channel, state.theme, handleVideoPress);
+        },
+        keyExtractor: function(item) { return item.id; },
+        contentContainerStyle: { paddingBottom: scrollBottomPadding },
+        showsVerticalScrollIndicator: false,
+        componentId: 'subscriptions-videos-list'
+      })
+    );
+  };
+  // @end:SubscriptionsScreen
+
+  // @section:ProfileScreen-state @depends:[ThemeContext]
+  const useProfileScreenState = function() {
+    const themeContext = useTheme();
+    const theme = themeContext.theme;
+    const { data: currentUser } = useQuery('users', { id: 'current-user-id' });
+    const { data: userChannel } = useQuery('channels', { user_id: 'current-user-id' });
+    const { data: userVideos } = useQuery('videos', { channel_id: userChannel ? userChannel.id : null });
+    const { mutate: insertChannel } = useMutation('channels', 'insert');
+    const { mutate: updateChannel } = useMutation('channels', 'update');
+    
+    const showCreateChannelState = useState(false);
+    const showCreateChannel = showCreateChannelState[0];
+    const setShowCreateChannel = showCreateChannelState[1];
+    
+    const channelNameState = useState('');
+    const channelName = channelNameState[0];
+    const setChannelName = channelNameState[1];
+    
+    const channelDescriptionState = useState('');
+    const channelDescription = channelDescriptionState[0];
+    const setChannelDescription = channelDescriptionState[1];
+    
+    return {
+      theme: theme,
+      currentUser: currentUser,
+      userChannel: userChannel,
+      userVideos: userVideos || [],
+      insertChannel: insertChannel,
+      updateChannel: updateChannel,
+      showCreateChannel: showCreateChannel,
+      setShowCreateChannel: setShowCreateChannel,
+      channelName: channelName,
+      setChannelName: setChannelName,
+      channelDescription: channelDescription,
+      setChannelDescription: setChannelDescription
+    };
+  };
+  // @end:ProfileScreen-state
+
+  // @section:ProfileScreen-handlers @depends:[ProfileScreen-state]
+  var profileScreenHandlers = {
+    createChannel: function(state) {
+      if (!state.channelName.trim()) {
+        Platform.OS === 'web' ? window.alert('Please enter a channel name') : Alert.alert('Error', 'Please enter a channel name');
+        return;
+      }
+      
+      const channelData = {
+        user_id: 'current-user-id',
+        name: state.channelName,
+        description: state.channelDescription,
+        profile_picture: null,
+        subscriber_count: 0,
+        total_watch_time: 0,
+        monetization_enabled: false,
+        earnings: 0,
+        created_at: new Date().toISOString()
+      };
+      
+      state.insertChannel(channelData).then(function() {
+        state.setShowCreateChannel(false);
+        state.setChannelName('');
+        state.setChannelDescription('');
+        Platform.OS === 'web' ? window.alert('Channel created successfully!') : Alert.alert('Success', 'Channel created successfully!');
+      }).catch(function(error) {
+        Platform.OS === 'web' ? window.alert('Error creating channel: ' + error.message) : Alert.alert('Error', 'Error creating channel: ' + error.message);
+      });
+    }
+  };
+  // @end:ProfileScreen-handlers
+
+  // @section:ProfileScreen-CreateChannelModal @depends:[styles]
+  var renderCreateChannelModal = function(visible, onClose, theme, insetsTop, insetsBottom, state, handlers) {
+    return React.createElement(Modal, {
+      visible: visible,
+      animationType: 'slide',
+      transparent: true,
+      onRequestClose: onClose,
+      componentId: 'create-channel-modal'
+    },
+      React.createElement(View, {
+        style: { flex: 1, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)', marginTop: insetsTop },
+        componentId: 'modal-overlay'
+      },
+        React.createElement(View, {
+          style: {
+            flex: 1,
+            maxHeight: '70%',
+            marginHorizontal: 20,
+            backgroundColor: theme.colors.card,
+            borderRadius: 16,
+            padding: 20,
+            paddingBottom: insetsBottom + 20
+          },
+          componentId: 'modal-content'
+        },
+          React.createElement(View, { style: styles.modalHeader },
+            React.createElement(Text, {
+              style: [styles.modalTitle, { color: theme.colors.textPrimary }],
+              componentId: 'modal-title'
+            }, 'Create Your Channel'),
+            React.createElement(TouchableOpacity, {
+              style: styles.modalCloseButton,
+              onPress: onClose,
+              componentId: 'modal-close'
+            },
+              React.createElement(MaterialIcons, { name: 'close', size: 24, color: theme.colors.textSecondary })
+            )
+          ),
+          React.createElement(ScrollView, { style: { flex: 1 } },
+            React.createElement(View, { style: styles.inputGroup },
+              React.createElement(Text, {
+                style: [styles.inputLabel, { color: theme.colors.textPrimary }],
+                componentId: 'channel-name-label'
+              }, 'Channel Name *'),
+              React.createElement(TextInput, {
+                style: [styles.textInput, { backgroundColor: theme.colors.background, borderColor: theme.colors.border, color: theme.colors.textPrimary }],
+                value: state.channelName,
+                onChangeText: state.setChannelName,
+                placeholder: 'Enter your channel name',
+                placeholderTextColor: theme.colors.textSecondary,
+                autoCapitalize: 'words',
+                componentId: 'channel-name-input'
+              })
+            ),
+            React.createElement(View, { style: styles.inputGroup },
+              React.createElement(Text, {
+                style: [styles.inputLabel, { color: theme.colors.textPrimary }],
+                componentId: 'channel-description-label'
+              }, 'Channel Description'),
+              React.createElement(TextInput, {
+                style: [styles.textAreaInput, { backgroundColor: theme.colors.background, borderColor: theme.colors.border, color: theme.colors.textPrimary }],
+                value: state.channelDescription,
+                onChangeText: state.setChannelDescription,
+                placeholder: 'Tell viewers about your channel...',
+                placeholderTextColor: theme.colors.textSecondary,
+                multiline: true,
+                numberOfLines: 4,
+                textAlignVertical: 'top',
+                componentId: 'channel-description-input'
+              })
+            )
+          ),
+          React.createElement(TouchableOpacity, {
+            style: [styles.primaryButton, { backgroundColor: theme.colors.primary }],
+            onPress: function() { handlers.createChannel(state); },
+            componentId: 'create-channel-submit'
+          },
+            React.createElement(Text, { style: styles.primaryButtonText }, 'Create Channel')
+          )
+        )
+      )
+    );
+  };
+  // @end:ProfileScreen-CreateChannelModal
+
+  // @section:ProfileScreen @depends:[ProfileScreen-state,ProfileScreen-handlers,ProfileScreen-CreateChannelModal,styles]
+  const ProfileScreen = function() {
+    const state = useProfileScreenState();
+    const handlers = profileScreenHandlers;
+    const insets = useSafeAreaInsets();
+    const scrollBottomPadding = Platform.OS === 'web' ? WEB_TAB_MENU_PADDING : (TAB_MENU_HEIGHT + insets.bottom + SCROLL_EXTRA_PADDING);
+    const scrollTopPadding = insets.top;
+
+    return React.createElement(View, { 
+      style: [styles.container, { backgroundColor: state.theme.colors.background }], 
+      componentId: 'profile-screen' 
+    },
+      React.createElement(ScrollView, {
+        style: { flex: 1 },
+        contentContainerStyle: { paddingTop: scrollTopPadding, paddingBottom: scrollBottomPadding },
+        showsVerticalScrollIndicator: false,
+        componentId: 'profile-scroll'
+      },
+        React.createElement(View, { 
+          style: [styles.profileHeader, { backgroundColor: state.theme.colors.card }] 
+        },
+          React.createElement(View, { style: styles.profileInfo },
+            React.createElement(Image, {
+              source: { uri: 'IMAGE:user-profile-avatar' },
+              style: styles.profileAvatar,
+              resizeMode: 'cover',
+              componentId: 'profile-avatar'
+            }),
+            React.createElement(View, { style: styles.profileDetails },
+              React.createElement(Text, {
+                style: [styles.profileName, { color: state.theme.colors.textPrimary }],
+                componentId: 'profile-name'
+              }, state.currentUser ? state.currentUser.email : 'User'),
+              React.createElement(Text, {
+                style: [styles.profileEmail, { color: state.theme.colors.textSecondary }],
+                componentId: 'profile-email'
+              }, state.currentUser ? state.currentUser.email : 'user@example.com')
+            )
+          ),
+          React.createElement(TouchableOpacity, {
+            style: [styles.editProfileButton, { borderColor: state.theme.colors.border }],
+            componentId: 'edit-profile-button'
+          },
+            React.createElement(MaterialIcons, { name: 'edit', size: 20, color: state.theme.colors.textPrimary }),
+            React.createElement(Text, { 
+              style: [styles.editProfileButtonText, { color: state.theme.colors.textPrimary }] 
+            }, 'Edit')
+          )
+        ),
+        
+        state.userChannel ? React.createElement(View, { 
+          style: [styles.channelSection, { backgroundColor: state.theme.colors.card }] 
+        },
+          React.createElement(View, { style: styles.channelHeader },
+            React.createElement(Text, {
+              style: [styles.sectionTitle, { color: state.theme.colors.textPrimary }],
+              componentId: 'channel-section-title'
+            }, 'Your Channel'),
+            React.createElement(TouchableOpacity, {
+              style: styles.channelManageButton,
+              componentId: 'manage-channel-button'
+            },
+              React.createElement(MaterialIcons, { name: 'settings', size: 20, color: state.theme.colors.textSecondary })
+            )
+          ),
+          React.createElement(View, { style: styles.channelInfo },
+            React.createElement(Image, {
+              source: { uri: state.userChannel.profile_picture || 'IMAGE:youtube-channel-avatar' },
+              style: styles.channelAvatar,
+              resizeMode: 'cover',
+              componentId: 'channel-avatar'
+            }),
+            React.createElement(View, { style: styles.channelDetails },
+              React.createElement(Text, {
+                style: [styles.channelName, { color: state.theme.colors.textPrimary }],
+                componentId: 'channel-name'
+              }, state.userChannel.name),
+              React.createElement(Text, {
+                style: [styles.channelStats, { color: state.theme.colors.textSecondary }],
+                componentId: 'channel-stats'
+              }, state.userChannel.subscriber_count + ' subscribers • ' + state.userVideos.length + ' videos')
+            )
+          )
+        ) : React.createElement(View, { 
+          style: [styles.noChannelSection, { backgroundColor: state.theme.colors.card }] 
+        },
+          React.createElement(MaterialIcons, { name: 'video-call', size: 48, color: state.theme.colors.textSecondary }),
+          React.createElement(Text, {
+            style: [styles.noChannelTitle, { color: state.theme.colors.textPrimary }],
+            componentId: 'no-channel-title'
+          }, 'Create Your Channel'),
+          React.createElement(Text, {
+            style: [styles.noChannelDescription, { color: state.theme.colors.textSecondary }],
+            componentId: 'no-channel-description'
+          }, 'Start uploading videos and building your audience'),
+          React.createElement(TouchableOpacity, {
+            style: [styles.createChannelButton, { backgroundColor: state.theme.colors.primary }],
+            onPress: function() { state.setShowCreateChannel(true); },
+            componentId: 'create-channel-button'
+          },
+            React.createElement(Text, { style: styles.createChannelButtonText }, 'Create Channel')
+          )
+        ),
+        
+        React.createElement(View, { 
+          style: [styles.settingsSection, { backgroundColor: state.theme.colors.card }] 
+        },
+          React.createElement(Text, {
+            style: [styles.sectionTitle, { color: state.theme.colors.textPrimary }],
+            componentId: 'settings-title'
+          }, 'Settings'),
+          React.createElement(TouchableOpacity, {
+            style: [styles.settingItem, { borderBottomColor: state.theme.colors.border }],
+            componentId: 'setting-notifications'
+          },
+            React.createElement(MaterialIcons, { name: 'notifications', size: 24, color: state.theme.colors.textPrimary }),
+            React.createElement(Text, {
+              style: [styles.settingText, { color: state.theme.colors.textPrimary }]
+            }, 'Notifications'),
+            React.createElement(MaterialIcons, { name: 'chevron-right', size: 24, color: state.theme.colors.textSecondary })
+          ),
+          React.createElement(TouchableOpacity, {
+            style: [styles.settingItem, { borderBottomColor: state.theme.colors.border }],
+            componentId: 'setting-privacy'
+          },
+            React.createElement(MaterialIcons, { name: 'privacy-tip', size: 24, color: state.theme.colors.textPrimary }),
+            React.createElement(Text, {
+              style: [styles.settingText, { color: state.theme.colors.textPrimary }]
+            }, 'Privacy & Security'),
+            React.createElement(MaterialIcons, { name: 'chevron-right', size: 24, color: state.theme.colors.textSecondary })
+          ),
+          React.createElement(View, { 
+            style: [styles.settingItem, { borderBottomWidth: 0 }] 
+          },
+            React.createElement(MaterialIcons, { name: 'dark-mode', size: 24, color: state.theme.colors.textPrimary }),
+            React.createElement(Text, {
+              style: [styles.settingText, { color: state.theme.colors.textPrimary }]
+            }, 'Dark Mode'),
+            React.createElement(Switch, {
+              value: false,
+              onValueChange: function() {},
+              trackColor: { false: state.theme.colors.border, true: state.theme.colors.primary },
+              thumbColor: '#FFFFFF',
+              componentId: 'dark-mode-switch'
+            })
+          )
+        )
+      ),
+      renderCreateChannelModal(
+        state.showCreateChannel, 
+        function() { state.setShowCreateChannel(false); }, 
+        state.theme, 
+        insets.top, 
+        insets.bottom, 
+        state, 
+        handlers
+      )
+    );
+  };
+  // @end:ProfileScreen
+
+  // @section:styles @depends:[theme]
+  const styles = StyleSheet.create({
+    container: {
+      flex: 1
+    },
+    centerContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 20
+    },
+    header: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      borderBottomWidth: 1
+    },
+    appLogo: {
+      fontSize: 24,
+      fontWeight: 'bold'
+    },
+    headerActions: {
+      flexDirection: 'row',
+      gap: 8
+    },
+    headerButton: {
+      padding: 8,
+      borderRadius: 8
+    },
+    screenTitle: {
+      fontSize: 24,
+      fontWeight: 'bold'
+    },
+    screenSubtitle: {
+      fontSize: 14,
+      marginTop: 4
+    },
+    videoCard: {
+      marginHorizontal: 16,
+      marginVertical: 8,
+      borderRadius: 12,
+      borderWidth: 1,
+      overflow: 'hidden'
+    },
+    videoThumbnail: {
+      width: '100%',
+      height: 200,
+      backgroundColor: '#E5E7EB'
+    },
+    videoInfo: {
+      flexDirection: 'row',
+      padding: 12
+    },
+    channelAvatar: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      marginRight: 12,
+      backgroundColor: '#E5E7EB'
+    },
+    avatarImage: {
+      width: '100%',
+      height: '100%',
+      borderRadius: 20
+    },
+    videoDetails: {
+      flex: 1
+    },
+    videoTitle: {
+      fontSize: 16,
+      fontWeight: '600',
+      lineHeight: 22,
+      marginBottom: 4
+    },
+    videoMeta: {
+      fontSize: 13,
+      lineHeight: 18
+    },
+    videoMenuButton: {
+      padding: 4
+    },
+    shortsContainer: {
+      flex: 1
+    },
+    shortVideoContainer: {
+      flex: 1,
+      position: 'relative'
+    },
+    shortVideoBackground: {
+      width: '100%',
+      height: '100%',
+      backgroundColor: '#000000'
+    },
+    shortVideoOverlay: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      justifyContent: 'space-between'
+    },
+    shortVideoActions: {
+      position: 'absolute',
+      right: 12,
+      bottom: 100,
+      alignItems: 'center'
+    },
+    shortActionButton: {
+      padding: 12,
+      borderRadius: 24,
+      marginVertical: 8,
+      alignItems: 'center'
+    },
+    shortActionText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      marginTop: 4
+    },
+    shortVideoInfo: {
+      position: 'absolute',
+      bottom: 16,
+      left: 16,
+      right: 80
+    },
+    shortVideoTitle: {
+      fontSize: 16,
+      fontWeight: '600',
+      marginBottom: 8
+    },
+    shortChannelInfo: {
+      flexDirection: 'row',
+      alignItems: 'center'
+    },
+    shortChannelAvatar: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      marginRight: 8,
+      backgroundColor: '#E5E7EB'
+    },
+    shortChannelName: {
+      fontSize: 14,
+      fontWeight: '600',
+      marginRight: 8
+    },
+    subscribeButton: {
+      paddingHorizontal: 16,
+      paddingVertical: 6,
+      borderRadius: 16
+    },
+    subscribeButtonText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '600'
+    },
+    emptyStateTitle: {
+      fontSize: 18,
+      fontWeight: '600',
+      marginTop: 16,
+      textAlign: 'center'
+    },
+    emptyStateDescription: {
+      fontSize: 14,
+      marginTop: 8,
+      textAlign: 'center',
+      lineHeight: 20
+    },
+    videoTypeSelector: {
+      marginBottom: 24
+    },
+    sectionLabel: {
+      fontSize: 16,
+      fontWeight: '600',
+      marginBottom: 12
+    },
+    typeButtons: {
+      flexDirection: 'row',
+      gap: 12
+    },
+    typeButton: {
+      flex: 1,
+      paddingVertical: 12,
+      paddingHorizontal: 16,
+      borderRadius: 8,
+      borderWidth: 1,
+      alignItems: 'center'
+    },
+    typeButtonText: {
+      fontSize: 14,
+      fontWeight: '600'
+    },
+    videoSelection: {
+      marginBottom: 24
+    },
+    selectionButtons: {
+      gap: 12
+    },
+    selectionButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 14,
+      paddingHorizontal: 16,
+      borderRadius: 8,
+      borderWidth: 1,
+      gap: 8
+    },
+    selectionButtonText: {
+      color: '#FFFFFF',
+      fontSize: 16,
+      fontWeight: '600'
+    },
+    selectionButtonTextSecondary: {
+      fontSize: 16,
+      fontWeight: '600'
+    },
+    selectedVideoText: {
+      fontSize: 14,
+      marginTop: 8,
+      textAlign: 'center'
+    },
+    inputGroup: {
+      marginBottom: 20
+    },
+    inputLabel: {
+      fontSize: 14,
+      fontWeight: '600',
+      marginBottom: 8
+    },
+    textInput: {
+      borderWidth: 1,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 12,
+      fontSize: 16
+    },
+    textAreaInput: {
+      borderWidth: 1,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 12,
+      fontSize: 16,
+      minHeight: 100
+    },
+    thumbnailButton: {
+      borderWidth: 1,
+      borderRadius: 8,
+      aspectRatio: 16 / 9,
+      overflow: 'hidden'
+    },
+    thumbnailPreview: {
+      width: '100%',
+      height: '100%'
+    },
+    thumbnailPlaceholder: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center'
+    },
+    thumbnailPlaceholderText: {
+      fontSize: 14,
+      marginTop: 8
+    },
+    uploadButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 16,
+      borderRadius: 8,
+      gap: 8,
+      marginTop: 16
+    },
+    uploadButtonText: {
+      color: '#FFFFFF',
+      fontSize: 16,
+      fontWeight: '600'
+    },
+    profileHeader: {
+      margin: 16,
+      padding: 20,
+      borderRadius: 12,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center'
+    },
+    profileInfo: {
+      flexDirection: 'row',
+      alignItems: 'center'
+    },
+    profileAvatar: {
+      width: 60,
+      height: 60,
+      borderRadius: 30,
+      marginRight: 16,
+      backgroundColor: '#E5E7EB'
+    },
+    profileDetails: {
+      flex: 1
+    },
+    profileName: {
+      fontSize: 18,
+      fontWeight: '600'
+    },
+    profileEmail: {
+      fontSize: 14,
+      marginTop: 2
+    },
+    editProfileButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 6,
+      borderWidth: 1,
+      gap: 4
+    },
+    editProfileButtonText: {
+      fontSize: 14,
+      fontWeight: '500'
+    },
+    channelSection: {
+      margin: 16,
+      padding: 20,
+      borderRadius: 12
+    },
+    channelHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 16
+    },
+    sectionTitle: {
+      fontSize: 18,
+      fontWeight: '600'
+    },
+    channelManageButton: {
+      padding: 8
+    },
+    channelInfo: {
+      flexDirection: 'row',
+      alignItems: 'center'
+    },
+    channelDetails: {
+      flex: 1
+    },
+    channelName: {
+      fontSize: 16,
+      fontWeight: '600'
+    },
+    channelStats: {
+      fontSize: 14,
+      marginTop: 2
+    },
+    noChannelSection: {
+      margin: 16,
+      padding: 32,
+      borderRadius: 12,
+      alignItems: 'center'
+    },
+    noChannelTitle: {
+      fontSize: 18,
+      fontWeight: '600',
+      marginTop: 16
+    },
+    noChannelDescription: {
+      fontSize: 14,
+      textAlign: 'center',
+      marginTop: 8,
+      lineHeight: 20
+    },
+    createChannelButton: {
+      paddingHorizontal: 24,
+      paddingVertical: 12,
+      borderRadius: 8,
+      marginTop: 16
+    },
+    createChannelButtonText: {
+      color: '#FFFFFF',
+      fontSize: 16,
+      fontWeight: '600'
+    },
+    settingsSection: {
+      margin: 16,
+      borderRadius: 12,
+      overflow: 'hidden'
+    },
+    settingItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 20,
+      paddingVertical: 16,
+      borderBottomWidth: 1
+    },
+    settingText: {
+      flex: 1,
+      fontSize: 16,
+      marginLeft: 16
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 20
+    },
+    modalTitle: {
+      fontSize: 20,
+      fontWeight: '600'
+    },
+    modalCloseButton: {
+      padding: 4
+    },
+    primaryButton: {
+      paddingVertical: 16,
+      borderRadius: 8,
+      alignItems: 'center',
+      marginTop: 16
+    },
+    primaryButtonText: {
+      color: '#FFFFFF',
+      fontSize: 16,
+      fontWeight: '600'
+    }
+  });
+  // @end:styles
+
+  // @section:TabNavigator @depends:[HomeScreen,ShortsScreen,UploadScreen,SubscriptionsScreen,ProfileScreen,navigation-setup]
+  const TabNavigator = function() {
+    const insets = useSafeAreaInsets();
+    const themeContext = useTheme();
+    const theme = themeContext.theme;
+    
+    return React.createElement(View, { style: { flex: 1, width: '100%', height: '100%', overflow: 'hidden' } },
+      React.createElement(Tab.Navigator, {
+        screenOptions: {
+          headerShown: false,
+          tabBarStyle: { 
+            position: 'absolute', 
+            bottom: 0, 
+            height: TAB_MENU_HEIGHT + insets.bottom, 
+            borderTopWidth: 0, 
+            backgroundColor: theme.colors.card 
+          },
+          tabBarItemStyle: { padding: 0 },
+          tabBarActiveTintColor: theme.colors.primary,
+          tabBarInactiveTintColor: theme.colors.textSecondary,
+          tabBarLabelStyle: { fontSize: 10, fontWeight: '600' }
+        }
+      },
+        React.createElement(Tab.Screen, {
+          name: 'Home',
+          component: HomeScreen,
+          options: {
+            tabBarIcon: function(props) {
+              return React.createElement(MaterialIcons, { 
+                name: 'home', 
+                size: 24, 
+                color: props.color 
+              });
+            }
+          }
+        }),
+        React.createElement(Tab.Screen, {
+          name: 'Shorts',
+          component: ShortsScreen,
+          options: {
+            tabBarIcon: function(props) {
+              return React.createElement(MaterialIcons, { 
+                name: 'play-circle-filled', 
+                size: 24, 
+                color: props.color 
+              });
+            }
+          }
+        }),
+        React.createElement(Tab.Screen, {
+          name: 'Upload',
+          component: UploadScreen,
+          options: {
+            tabBarIcon: function(props) {
+              return React.createElement(View, {
+                style: {
+                  width: 32,
+                  height: 32,
+                  borderRadius: 6,
+                  backgroundColor: props.focused ? theme.colors.primary : theme.colors.textSecondary,
+                  justifyContent: 'center',
+                  alignItems: 'center'
+                }
+              },
+                React.createElement(MaterialIcons, { 
+                  name: 'add', 
+                  size: 20, 
+                  color: '#FFFFFF' 
+                })
+              );
+            }
+          }
+        }),
+        React.createElement(Tab.Screen, {
+          name: 'Subscriptions',
+          component: SubscriptionsScreen,
+          options: {
+            tabBarIcon: function(props) {
+              return React.createElement(MaterialIcons, { 
+                name: 'subscriptions', 
+                size: 24, 
+                color: props.color 
+              });
+            }
+          }
+        }),
+        React.createElement(Tab.Screen, {
+          name: 'Profile',
+          component: ProfileScreen,
+          options: {
+            tabBarIcon: function(props) {
+              return React.createElement(MaterialIcons, { 
+                name: 'account-circle', 
+                size: 24, 
+                color: props.color 
+              });
+            }
+          }
+        })
+      )
+    );
+  };
+  // @end:TabNavigator
+
+  // @section:return @depends:[ThemeProvider,TabNavigator]
+  return React.createElement(ThemeProvider, null,
+    React.createElement(View, { style: { flex: 1, width: '100%', height: '100%' } },
+      React.createElement(StatusBar, { barStyle: 'dark-content' }),
+      React.createElement(TabNavigator)
+    )
+  );
+  // @end:return
+};
+return ComponentFunctio
